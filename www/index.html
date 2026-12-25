@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>45/10 Interval Timer</title>
-<meta name="claude:search" content="An interval timer that counts down 45 seconds, rings a bell, counts down 10 seconds, blows a whistle, then repeats. One big number fills the screen and the background changes colour for each phase. Similar to a HIIT, boxing round or workout interval timer.">
+<meta name="claude:search" content="An interval timer that counts down a work time (45 seconds by default), rings a bell, counts down a rest time (10 seconds by default), blows a whistle, then repeats; both times can be changed with a pen button. One big number fills the screen and the background changes colour for each phase. Similar to a HIIT, boxing round or workout interval timer.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e3b43">
 <style>
@@ -47,6 +47,19 @@ button{
 button.primary{background:var(--fg);color:var(--bg)}
 button:focus-visible{outline:4px solid currentColor;outline-offset:3px}
 .hint{font-size:1.1rem;opacity:.7;margin-top:12px;min-height:1.3em}
+.num.long{font-size:clamp(5.5rem,30vw,15rem)}
+.edit{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:10px;width:52px;height:52px;min-height:0;flex:none;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:10}
+.edit svg{width:26px;height:26px}
+.settings{position:fixed;inset:0;z-index:30;background:var(--idle-bg);color:var(--idle-fg);display:flex;align-items:center;justify-content:center;padding:24px;padding-top:calc(24px + env(safe-area-inset-top,0px));padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+.settings[hidden]{display:none}
+.settings-in{width:min(100%,420px);display:flex;flex-direction:column;gap:18px;text-align:left}
+.settings h2{margin:0;font-size:2.6rem;font-weight:800}
+.settings label{font-size:1.6rem;font-weight:600;display:flex;flex-direction:column;gap:6px}
+.settings input{font-family:inherit;font-weight:800;font-size:3rem;line-height:1;width:100%;padding:10px 14px;border-radius:14px;border:3px solid currentColor;background:transparent;color:inherit}
+.settings .row{display:flex;gap:14px}
+.settings .err{min-height:1.4em;font-size:1.3rem;font-weight:600}
+.settings button{border-color:var(--idle-fg);color:var(--idle-fg)}
+.settings button.primary{background:var(--idle-fg);color:var(--idle-bg)}
 body{touch-action:manipulation}
 .done{position:fixed;inset:0;z-index:20;background:var(--work-bg);color:var(--work-fg);display:flex;align-items:center;justify-content:center;padding:24px;padding-top:calc(24px + env(safe-area-inset-top,0px));padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
 .done[hidden]{display:none}
@@ -72,11 +85,20 @@ body{touch-action:manipulation}
     <div class="hint" id="hint">Volume up. Double-tap the screen to finish.</div>
   </div>
 
+<button class="edit" id="edit" aria-label="Edit times"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button>
+
+<div class="settings" id="settings" hidden role="dialog"><div class="settings-in"><h2>Edit times</h2><label>Work (seconds)<input id="inWork" type="number" inputmode="numeric" min="1" max="3600"></label><label>Rest (seconds)<input id="inRest" type="number" inputmode="numeric" min="1" max="3600"></label><div class="err" id="err"></div><div class="row"><button class="primary" id="save">Save</button><button id="cancel">Cancel</button></div></div></div>
+
 <div class="done" id="done" hidden role="dialog" aria-live="polite"><div class="done-in"><div class="done-title">Well done!</div><div class="done-num" id="doneNum">0</div><div class="done-msg" id="doneMsg"></div><button id="again">Start again</button></div></div>
 
 <script>
 (function(){
   var WORK=45, REST=10;
+  try{
+    var sw=parseInt(localStorage.getItem("it_work"),10), sr=parseInt(localStorage.getItem("it_rest"),10);
+    if(sw>=1&&sw<=3600) WORK=sw;
+    if(sr>=1&&sr<=3600) REST=sr;
+  }catch(e){}
   var phase="idle", running=false, endAt=0, remainingMs=WORK*1000, phaseLen=WORK, round=1, lastShown=-1, raf=0, wake=null;
   var $=function(id){return document.getElementById(id)};
   var ac=null;
@@ -153,7 +175,10 @@ body{touch-action:manipulation}
 
   function render(ms){
     var s=Math.max(0,Math.ceil(ms/1000));
-    if(s!==lastShown){ $("num").textContent=s; lastShown=s; }
+    if(s!==lastShown){
+      var lg=phaseLen>=60, t=lg?Math.floor(s/60)+":"+("0"+(s%60)).slice(-2):String(s);
+      $("num").textContent=t; $("num").classList.toggle("long",t.length>2); lastShown=s;
+    }
     var p=Math.max(0,Math.min(1,1-ms/(phaseLen*1000)));
     $("fill").style.width=(p*100)+"%"; $("thumb").style.left=(p*100)+"%"; $("scrub").setAttribute("aria-valuenow",Math.round(p*100));
   }
@@ -218,6 +243,21 @@ body{touch-action:manipulation}
     var cur=running?endAt-performance.now():remainingMs;
     seek(1-(cur-d*1000)/(phaseLen*1000));
   });
+  function openSettings(){
+    if(running) pause();
+    $("inWork").value=WORK; $("inRest").value=REST; $("err").textContent="";
+    $("settings").hidden=false;
+  }
+  function saveSettings(){
+    var w=Number($("inWork").value), r=Number($("inRest").value);
+    if(!(Number.isInteger(w)&&Number.isInteger(r)&&w>=1&&r>=1&&w<=3600&&r<=3600)){ $("err").textContent="Enter whole seconds from 1 to 3600."; return; }
+    WORK=w; REST=r;
+    try{ localStorage.setItem("it_work",String(w)); localStorage.setItem("it_rest",String(r)); }catch(e){}
+    $("settings").hidden=true; reset();
+  }
+  $("edit").addEventListener("click",openSettings);
+  $("save").addEventListener("click",saveSettings);
+  $("cancel").addEventListener("click",function(){ $("settings").hidden=true; });
   function stopSession(){
     if(phase==="idle") return;
     var done = phase==="rest" ? round : round-1;
@@ -230,7 +270,7 @@ body{touch-action:manipulation}
   }
   var lastTap={t:0,x:0,y:0};
   document.addEventListener("pointerdown",function(e){
-    if(!$("done").hidden) return;
+    if(!$("done").hidden||!$("settings").hidden) return;
     if(e.target.closest("button")||e.target.closest("#scrub")){ lastTap.t=0; return; }
     var now=performance.now();
     if(now-lastTap.t<350 && Math.abs(e.clientX-lastTap.x)<50 && Math.abs(e.clientY-lastTap.y)<50){ lastTap.t=0; stopSession(); }
